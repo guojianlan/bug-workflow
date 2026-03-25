@@ -1,0 +1,11 @@
+node_modules
+dist
+.turbo
+.vite
+coverage
+*.log
+*.tsbuildinfo
+apps/desktop/dist
+apps/desktop/.vite
+packages/db/generated
+

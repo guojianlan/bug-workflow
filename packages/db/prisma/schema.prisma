@@ -1,0 +1,142 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id               String   @id @default(cuid())
+  name             String
+  key              String   @unique
+  repoPath         String   @map("repo_path")
+  defaultBranch    String   @map("default_branch")
+  verifyCmdsJson   String   @map("verify_cmds_json")
+  allowedPathsJson String   @map("allowed_paths_json")
+  enabled          Boolean  @default(true)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  bugs             Bug[]
+  runs             Run[]
+
+  @@index([enabled], map: "idx_projects_enabled")
+  @@map("projects")
+}
+
+model Bug {
+  id                     String   @id @default(cuid())
+  projectId              String   @map("project_id")
+  title                  String
+  description            String
+  acceptanceCriteria     String   @default("") @map("acceptance_criteria")
+  status                 String
+  verificationStatus     String   @map("verification_status")
+  sourceType             String   @map("source_type")
+  verifyCmdsOverrideJson String   @map("verify_cmds_override_json")
+  metadataJson           String   @map("metadata_json")
+  latestRunId            String?  @map("latest_run_id")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+  project                Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  runs                   Run[]
+
+  @@index([projectId], map: "idx_bugs_project_id")
+  @@index([status], map: "idx_bugs_status")
+  @@index([projectId, status], map: "idx_bugs_project_status")
+  @@index([createdAt], map: "idx_bugs_created_at")
+  @@map("bugs")
+}
+
+model Run {
+  id            String         @id @default(cuid())
+  bugId         String         @map("bug_id")
+  projectId     String         @map("project_id")
+  status        String
+  mergeStatus   String         @default("unmerged") @map("merge_status")
+  branchName    String?        @map("branch_name")
+  workspacePath String?        @map("workspace_path")
+  logPath       String?        @map("log_path")
+  promptPath    String?        @map("prompt_path")
+  commitHash    String?        @map("commit_hash")
+  mergeCommitHash String?      @map("merge_commit_hash")
+  mergeRevertCommitHash String? @map("merge_revert_commit_hash")
+  errorStage    String?        @map("error_stage")
+  errorMessage  String?        @map("error_message")
+  startedAt     DateTime?      @map("started_at")
+  endedAt       DateTime?      @map("ended_at")
+  mergedAt      DateTime?      @map("merged_at")
+  mergeRevertedAt DateTime?    @map("merge_reverted_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  bug           Bug            @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  steps         RunStep[]
+  verifyResults VerifyResult[]
+  runtimeLocks  ProjectRuntimeLock[]
+
+  @@index([bugId], map: "idx_runs_bug_id")
+  @@index([projectId], map: "idx_runs_project_id")
+  @@index([status], map: "idx_runs_status")
+  @@index([createdAt], map: "idx_runs_created_at")
+  @@map("runs")
+}
+
+model RunStep {
+  id           String   @id @default(cuid())
+  runId        String   @map("run_id")
+  stepName     String   @map("step_name")
+  status       String
+  startedAt    DateTime? @map("started_at")
+  endedAt      DateTime? @map("ended_at")
+  logFile      String?  @map("log_file")
+  errorMessage String?  @map("error_message")
+  metadataJson String   @map("metadata_json")
+  run          Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId], map: "idx_run_steps_run_id")
+  @@index([stepName], map: "idx_run_steps_step_name")
+  @@map("run_steps")
+}
+
+model VerifyResult {
+  id            String   @id @default(cuid())
+  runId         String   @map("run_id")
+  commandIndex  Int      @map("command_index")
+  command       String
+  status        String
+  exitCode      Int?     @map("exit_code")
+  logFile       String?  @map("log_file")
+  outputSummary String?  @map("output_summary")
+  startedAt     DateTime? @map("started_at")
+  endedAt       DateTime? @map("ended_at")
+  run           Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId], map: "idx_verify_results_run_id")
+  @@index([runId, commandIndex], map: "idx_verify_results_run_id_command_index")
+  @@map("verify_results")
+}
+
+model InboundRequest {
+  id                    String   @id @default(cuid())
+  sourceType            String   @map("source_type")
+  requestPayloadJson    String   @map("request_payload_json")
+  normalizedPayloadJson String?  @map("normalized_payload_json")
+  bugId                 String?  @map("bug_id")
+  status                String
+  errorMessage          String?  @map("error_message")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@map("inbound_requests")
+}
+
+model ProjectRuntimeLock {
+  projectId String   @id @map("project_id")
+  runId     String   @map("run_id")
+  lockedAt  DateTime @map("locked_at")
+  expiresAt DateTime? @map("expires_at")
+  run       Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@map("project_runtime_locks")
+}

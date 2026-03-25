@@ -1,0 +1,49 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "baseUrl": ".",
+    "paths": {
+      "@bugfix/shared-types": [
+        "packages/shared-types/src"
+      ],
+      "@bugfix/config": [
+        "packages/config/src"
+      ],
+      "@bugfix/logger": [
+        "packages/logger/src"
+      ],
+      "@bugfix/db": [
+        "packages/db/src"
+      ],
+      "@bugfix/git-runtime": [
+        "packages/git-runtime/src"
+      ],
+      "@bugfix/prompt-builder": [
+        "packages/prompt-builder/src"
+      ],
+      "@bugfix/source-adapters": [
+        "packages/source-adapters/src"
+      ],
+      "@bugfix/executor": [
+        "packages/executor/src"
+      ],
+      "@bugfix/local-service": [
+        "apps/local-service/src"
+      ],
+      "@bugfix/runner": [
+        "apps/runner/src"
+      ]
+    }
+  }
+}

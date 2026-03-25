@@ -1,0 +1,19 @@
+{
+  "name": "@bugfix/local-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "dev": "tsx src/standalone.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bugfix/db": "workspace:*",
+    "@bugfix/git-runtime": "workspace:*",
+    "@bugfix/source-adapters": "workspace:*",
+    "@bugfix/shared-types": "workspace:*"
+  }
+}
