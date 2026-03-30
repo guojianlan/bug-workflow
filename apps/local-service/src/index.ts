@@ -11,6 +11,7 @@ import { GitRuntime } from "@bugfix/git-runtime";
 import { LocalApiSourceAdapter, ManualSourceAdapter } from "@bugfix/source-adapters";
 import type {
   BugRecord,
+  CleanupRunWorkspaceResult,
   CreateBugInput,
   CreateBugCommand,
   CreateProjectInput,
@@ -211,6 +212,35 @@ export class RunService {
     };
   }
 
+  async cleanupRunWorkspace(id: string): Promise<CleanupRunWorkspaceResult> {
+    const run = await this.runs.getById(id);
+    if (!run) {
+      throw new Error("Run not found.");
+    }
+
+    if (!run.workspacePath) {
+      return {
+        runId: id,
+        workspacePath: null,
+        cleaned: false,
+        message: "This run does not have a workspace path."
+      };
+    }
+
+    const project = await this.projects.getById(run.projectId);
+    if (!project) {
+      throw new Error("Project not found.");
+    }
+
+    await this.gitRuntime.cleanupWorktree(project.repoPath, run.workspacePath);
+    return {
+      runId: id,
+      workspacePath: run.workspacePath,
+      cleaned: true,
+      message: "Workspace cleanup completed."
+    };
+  }
+
   async listRunsByBug(bugId: string): Promise<RunRecord[]> {
     return this.runs.listByBug(bugId);
   }
@@ -354,6 +384,7 @@ export class BugService {
       ...input,
       title: input.title.trim(),
       description: input.description.trim(),
+      acceptanceCriteria: input.acceptanceCriteria?.trim(),
       promptOverride: input.promptOverride?.trim(),
       verifyCmdsOverride: input.verifyCmdsOverride?.map((value) => value.trim()).filter(Boolean)
     });

@@ -165,6 +165,14 @@ export class LocalHttpServer {
       return;
     }
 
+    const cleanupWorkspaceMatch = matchPath(url.pathname, /^\/local\/runs\/([^/]+)\/cleanup-workspace$/);
+    if (method === "POST" && cleanupWorkspaceMatch) {
+      const [, runId] = cleanupWorkspaceMatch;
+      const result = await this.localService.runs.cleanupRunWorkspace(runId);
+      writeJson(response, 200, { ok: true, data: result });
+      return;
+    }
+
     const mergeMatch = matchPath(url.pathname, /^\/local\/runs\/([^/]+)\/merge$/);
     if (method === "POST" && mergeMatch) {
       const [, runId] = mergeMatch;

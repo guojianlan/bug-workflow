@@ -17,6 +17,8 @@ export type CommandRunInput = {
   stdin?: string;
   logFile?: string;
   timeoutMs?: number;
+  onStdoutChunk?: (chunk: string) => void;
+  onStderrChunk?: (chunk: string) => void;
 };
 
 export type CommandRunResult = {
@@ -52,12 +54,14 @@ export class CommandRunner {
       const value = chunk.toString();
       stdoutParts.push(value);
       writeLog?.(value.trimEnd());
+      input.onStdoutChunk?.(value);
     });
 
     child.stderr.on("data", (chunk) => {
       const value = chunk.toString();
       stderrParts.push(value);
       writeLog?.(value.trimEnd());
+      input.onStderrChunk?.(value);
     });
 
     const timeoutMs = input.timeoutMs ?? 15 * 60 * 1000;
@@ -93,10 +97,29 @@ export class CommandRunner {
 }
 
 export interface CodexClient {
-  run(promptPath: string, workspacePath: string, logFile: string): Promise<{
+  run(
+    promptPath: string,
+    workspacePath: string,
+    logFile: string,
+    hooks?: {
+      onStdoutChunk?: (chunk: string) => void;
+      onStderrChunk?: (chunk: string) => void;
+      onEvent?: (message: string) => void;
+    }
+  ): Promise<{
     exitCode: number | null;
     durationMs: number;
   }>;
+}
+
+export class ExecutionStageError extends Error {
+  constructor(
+    readonly stage: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "ExecutionStageError";
+  }
 }
 
 export type CodexProvider = "cli" | "sdk" | "fake";
@@ -104,7 +127,16 @@ export type CodexProvider = "cli" | "sdk" | "fake";
 export class CliCodexClient implements CodexClient {
   constructor(private readonly commandRunner = new CommandRunner()) {}
 
-  async run(promptPath: string, workspacePath: string, logFile: string): Promise<{
+  async run(
+    promptPath: string,
+    workspacePath: string,
+    logFile: string,
+    hooks?: {
+      onStdoutChunk?: (chunk: string) => void;
+      onStderrChunk?: (chunk: string) => void;
+      onEvent?: (message: string) => void;
+    }
+  ): Promise<{
     exitCode: number | null;
     durationMs: number;
   }> {
@@ -114,7 +146,9 @@ export class CliCodexClient implements CodexClient {
       args: ["exec", "-"],
       cwd: workspacePath,
       stdin: promptContents,
-      logFile
+      logFile,
+      onStdoutChunk: hooks?.onStdoutChunk,
+      onStderrChunk: hooks?.onStderrChunk
     });
     return {
       exitCode: result.exitCode,
@@ -193,7 +227,16 @@ export class SdkCodexClient implements CodexClient {
     };
   }
 
-  async run(promptPath: string, workspacePath: string, logFile: string): Promise<{
+  async run(
+    promptPath: string,
+    workspacePath: string,
+    logFile: string,
+    hooks?: {
+      onStdoutChunk?: (chunk: string) => void;
+      onStderrChunk?: (chunk: string) => void;
+      onEvent?: (message: string) => void;
+    }
+  ): Promise<{
     exitCode: number | null;
     durationMs: number;
   }> {
@@ -213,6 +256,9 @@ export class SdkCodexClient implements CodexClient {
       writeLog(`[sdk] model=${this.options.model}`);
       writeLog(`[sdk] allowedPaths=${allowedPaths.join(", ") || "(none)"}`);
       writeLog(`[sdk] contextFiles=${repositoryContext.fileCount}`);
+      hooks?.onEvent?.(`[sdk] model=${this.options.model}`);
+      hooks?.onEvent?.(`[sdk] allowedPaths=${allowedPaths.join(", ") || "(none)"}`);
+      hooks?.onEvent?.(`[sdk] contextFiles=${repositoryContext.fileCount}`);
 
       const response = await withTimeout(
         this.client.responses.create({
@@ -239,10 +285,14 @@ export class SdkCodexClient implements CodexClient {
 
       writeLog("[sdk] raw response:");
       writeLog(outputText);
+      hooks?.onEvent?.("[sdk] raw response:");
+      hooks?.onStdoutChunk?.(outputText);
 
       const plan = parseSdkCodexPlan(outputText);
       writeLog(`[sdk] summary=${plan.summary || "(no summary)"}`);
       writeLog(`[sdk] changeCount=${plan.changes.length}`);
+      hooks?.onEvent?.(`[sdk] summary=${plan.summary || "(no summary)"}`);
+      hooks?.onEvent?.(`[sdk] changeCount=${plan.changes.length}`);
 
       await applySdkPlan(workspacePath, allowedPaths, plan);
       return {
@@ -251,6 +301,7 @@ export class SdkCodexClient implements CodexClient {
       };
     } catch (error) {
       writeLog(`[sdk:error] ${error instanceof Error ? error.message : "Unknown SDK Codex error."}`);
+      hooks?.onEvent?.(`[sdk:error] ${error instanceof Error ? error.message : "Unknown SDK Codex error."}`);
       return {
         exitCode: 1,
         durationMs: Date.now() - startedAt
@@ -260,11 +311,21 @@ export class SdkCodexClient implements CodexClient {
 }
 
 export class FakeCodexClient implements CodexClient {
-  async run(_promptPath: string, _workspacePath: string, logFile: string): Promise<{
+  async run(
+    _promptPath: string,
+    _workspacePath: string,
+    logFile: string,
+    hooks?: {
+      onStdoutChunk?: (chunk: string) => void;
+      onStderrChunk?: (chunk: string) => void;
+      onEvent?: (message: string) => void;
+    }
+  ): Promise<{
     exitCode: number | null;
     durationMs: number;
   }> {
     fs.writeFileSync(logFile, "Fake Codex execution.\n", "utf8");
+    hooks?.onEvent?.("Fake Codex execution.");
     return {
       exitCode: 0,
       durationMs: 1
@@ -348,16 +409,56 @@ export class ExecutionService {
     appendLine(this.getRunLogFile(runId), message);
   }
 
+  writeRunEvent(runId: string, event: Record<string, unknown>): void {
+    appendLine(this.getRunLogFile(runId), `[@event] ${JSON.stringify(event)}`);
+  }
+
+  private writeChunkEvents(
+    runId: string,
+    source: string,
+    stream: "stdout" | "stderr",
+    chunk: string,
+    command?: string
+  ): void {
+    const lines = chunk
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      this.writeRunEvent(runId, {
+        type: "command_chunk",
+        source,
+        stream,
+        command: command ?? null,
+        message: line.slice(0, 4000)
+      });
+    }
+  }
+
   async markRunRunning(runId: string, bugId: string): Promise<void> {
     await this.runs.markRunning(runId);
     await this.bugs.updateStatus(bugId, "running");
     this.writeRunLog(runId, `[run] ${runId} is running.`);
+    this.writeRunEvent(runId, {
+      type: "run_status",
+      status: "running",
+      message: "Run 已开始执行。"
+    });
   }
 
   async markRunFailed(runId: string, bugId: string, stage: string, message: string): Promise<void> {
     await this.runs.markFailed(runId, stage, message);
     await this.bugs.updateStatus(bugId, "failed");
     this.writeRunLog(runId, `[failed] ${stage}: ${message}`);
+    this.writeRunEvent(runId, {
+      type: "run_status",
+      status: "failed",
+      stage,
+      message
+    });
   }
 
   async markRunSucceeded(runId: string, bugId: string, commitHash?: string): Promise<void> {
@@ -365,13 +466,43 @@ export class ExecutionService {
     await this.bugs.updateStatus(bugId, "fixed", runId);
     await this.bugs.updateVerificationStatus(bugId, "verified_basic");
     this.writeRunLog(runId, `[succeeded] commit=${commitHash ?? "none"}`);
+    this.writeRunEvent(runId, {
+      type: "run_status",
+      status: "succeeded",
+      commitHash: commitHash ?? null,
+      message: "Run 已成功完成。"
+    });
   }
 
   async invokeCodex(runId: string, workspacePath: string, promptPath: string): Promise<void> {
     const directories = ensureRunDirectories(runId);
     const codexLogFile = path.join(directories.logs, "codex.log");
     this.writeRunLog(runId, `[codex] invoking codex in ${workspacePath}`);
-    const result = await this.codexClient.run(promptPath, workspacePath, codexLogFile);
+    this.writeRunEvent(runId, {
+      type: "command_start",
+      source: "codex",
+      command: "codex exec -",
+      cwd: workspacePath
+    });
+    const result = await this.codexClient.run(promptPath, workspacePath, codexLogFile, {
+      onStdoutChunk: (chunk) => this.writeChunkEvents(runId, "codex", "stdout", chunk, "codex exec -"),
+      onStderrChunk: (chunk) => this.writeChunkEvents(runId, "codex", "stderr", chunk, "codex exec -"),
+      onEvent: (message) =>
+        this.writeRunEvent(runId, {
+          type: "command_chunk",
+          source: "codex",
+          stream: "stdout",
+          command: "codex exec -",
+          message
+        })
+    });
+    this.writeRunEvent(runId, {
+      type: "command_end",
+      source: "codex",
+      command: "codex exec -",
+      exitCode: result.exitCode,
+      durationMs: result.durationMs
+    });
     if (result.exitCode !== 0) {
       throw new Error(`Codex execution failed with exit code ${result.exitCode ?? "unknown"}`);
     }
@@ -402,11 +533,18 @@ export class ExecutionService {
   async executeStep<T>(
     runId: string,
     stepName: string,
-    operation: (context: { logFile: string }) => Promise<T>
+    operation: (context: { logFile: string }) => Promise<T>,
+    errorStage?: string
   ): Promise<T> {
     const startedAt = new Date();
     const stepLogFile = path.join(ensureRunDirectories(runId).logs, `${stepName}.log`);
     this.writeRunLog(runId, `[step:start] ${stepName}`);
+    this.writeRunEvent(runId, {
+      type: "step",
+      stepName,
+      status: "running",
+      startedAt: startedAt.toISOString()
+    });
 
     try {
       const result = await operation({ logFile: stepLogFile });
@@ -419,6 +557,12 @@ export class ExecutionService {
         logFile: stepLogFile
       });
       this.writeRunLog(runId, `[step:success] ${stepName}`);
+      this.writeRunEvent(runId, {
+        type: "step",
+        stepName,
+        status: "succeeded",
+        endedAt: new Date().toISOString()
+      });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown step error.";
@@ -432,6 +576,16 @@ export class ExecutionService {
         errorMessage: message
       });
       this.writeRunLog(runId, `[step:failed] ${stepName}: ${message}`);
+      this.writeRunEvent(runId, {
+        type: "step",
+        stepName,
+        status: "failed",
+        endedAt: new Date().toISOString(),
+        message
+      });
+      if (errorStage) {
+        throw new ExecutionStageError(errorStage, message);
+      }
       throw error;
     }
   }
@@ -469,13 +623,31 @@ export class ExecutionService {
     for (const [index, command] of commands.entries()) {
       const logFile = path.join(directories.logs, `verify-${String(index + 1).padStart(2, "0")}.log`);
       const startedAt = new Date();
+      this.writeRunEvent(runId, {
+        type: "command_start",
+        source: "verify",
+        command,
+        commandIndex: index,
+        cwd: workspacePath
+      });
       const result = await this.commandRunner.run({
         command: process.platform === "win32" ? "cmd" : "sh",
         args: process.platform === "win32" ? ["/c", command] : ["-lc", command],
         cwd: workspacePath,
-        logFile
+        logFile,
+        onStdoutChunk: (chunk) => this.writeChunkEvents(runId, "verify", "stdout", chunk, command),
+        onStderrChunk: (chunk) => this.writeChunkEvents(runId, "verify", "stderr", chunk, command)
       });
       const endedAt = new Date();
+      this.writeRunEvent(runId, {
+        type: "command_end",
+        source: "verify",
+        command,
+        commandIndex: index,
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+        durationMs: result.durationMs
+      });
 
       const verifyResult: VerifyCommandResult = {
         command,
@@ -565,6 +737,26 @@ export class ExecutionService {
     }
 
     return { bug, project };
+  }
+
+  async recordCleanupWarning(runId: string, message: string, workspacePath?: string | null): Promise<void> {
+    await this.recordStep({
+      runId,
+      stepName: "cleanup_warning",
+      status: "failed",
+      startedAt: new Date(),
+      endedAt: new Date(),
+      errorMessage: message,
+      metadata: {
+        workspacePath: workspacePath ?? null
+      }
+    });
+    this.writeRunLog(runId, `[cleanup:warning] ${message}`);
+    this.writeRunEvent(runId, {
+      type: "cleanup_warning",
+      message,
+      workspacePath: workspacePath ?? null
+    });
   }
 }
 

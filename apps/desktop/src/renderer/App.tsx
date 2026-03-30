@@ -1,7 +1,15 @@
 import type React from "react";
 import { useEffect, useState } from "react";
+import {
+  Bug,
+  FolderKanban,
+  Rocket,
+  ShieldCheck,
+  Sparkles
+} from "lucide-react";
 import type {
   BugRecord,
+  CleanupRunWorkspaceResult,
   CreateBugInput,
   CreateProjectInput,
   DeleteBugResult,
@@ -16,6 +24,9 @@ import type {
   UpdateProjectInput,
   ValidateProjectResult
 } from "@bugfix/shared-types";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Textarea } from "./components/ui/textarea";
 
 declare global {
   interface Window {
@@ -39,6 +50,7 @@ declare global {
       runs: {
         get(id: string): Promise<RunDetail | null>;
         getDiff(id: string): Promise<RunDiffResult>;
+        cleanupWorkspace(id: string): Promise<CleanupRunWorkspaceResult>;
         merge(id: string): Promise<MergeRunResult>;
         revertMerge(id: string): Promise<MergeRunResult>;
         listByBug(bugId: string): Promise<RunRecord[]>;
@@ -52,6 +64,7 @@ declare global {
 type BugEditForm = {
   title: string;
   description: string;
+  acceptanceCriteria: string;
   promptOverride: string;
   verifyCmdsOverride: string[];
 };
@@ -126,6 +139,7 @@ export function App(): React.JSX.Element {
   const codexLogFile = logFiles.find((log) => log.name === "codex.log") ?? null;
   const codexTranscript = parseCodexTranscript(codexLogContent);
   const runTimeline = buildRunTimeline(runLogContent, codexTranscript);
+  const runLiveState = buildRunLiveState(runDetail?.run ?? null, runLogContent);
   const contextMenuBug = bugContextMenu ? bugs.find((bug) => bug.id === bugContextMenu.bugId) ?? null : null;
   const contextMenuRun = contextMenuBug ? latestRunsByBugId[contextMenuBug.id] ?? null : null;
   const promptEditorBug = promptEditor ? bugs.find((bug) => bug.id === promptEditor.bugId) ?? null : null;
@@ -143,6 +157,7 @@ export function App(): React.JSX.Element {
     setRuns([]);
     setSelectedRunId("");
     setRunDetail(null);
+    setRunDiff(null);
     setLogFiles([]);
     setSelectedLogName("");
     setLogContent("");
@@ -635,6 +650,7 @@ export function App(): React.JSX.Element {
         window.bugfix.bugs.update(selectedBugId, {
           title: normalizedBugEditForm.title,
           description: normalizedBugEditForm.description,
+          acceptanceCriteria: normalizedBugEditForm.acceptanceCriteria,
           promptOverride: normalizedBugEditForm.promptOverride,
           verifyCmdsOverride: normalizedBugEditForm.verifyCmdsOverride
         }),
@@ -741,6 +757,18 @@ export function App(): React.JSX.Element {
     }
   }
 
+  async function handleCleanupWorkspace(runId: string): Promise<void> {
+    const result = await runAction(() => window.bugfix.runs.cleanupWorkspace(runId));
+    if (!result) {
+      return;
+    }
+
+    setStatusMessage(result.message, result.cleaned ? "success" : "info");
+    if (selectedRunId === runId) {
+      await refreshRunDetail(runId, { silent: true });
+    }
+  }
+
   function openPromptEditor(bug: BugRecord): void {
     setSelectedBugId(bug.id);
     setBugContextMenu(null);
@@ -753,13 +781,42 @@ export function App(): React.JSX.Element {
   return (
     <div className="layout">
       <aside className="sidebar">
+        <div className="sidebar-badge">
+          <Sparkles className="sidebar-badge-icon" />
+          <span>Fresh Apple UI</span>
+        </div>
         <h1>Bugfix Desktop</h1>
-        <p className="muted">桌面端 + 本地后台服务 MVP</p>
+        <p className="muted sidebar-intro">桌面端 + 本地后台服务工作台，围绕项目配置、Bug 调度与 Run 观察做统一体验优化。</p>
         <div className={`message ${messageTone}`}>{message}</div>
         <div className="sidebar-stats">
-          <div><strong>{projects.length}</strong> 个项目</div>
-          <div><strong>{bugs.length}</strong> 条 Bug</div>
-          <div><strong>{runs.length}</strong> 次 Run</div>
+          <div className="stat-card">
+            <FolderKanban className="stat-icon" />
+            <div>
+              <strong>{projects.length}</strong>
+              <span>个项目</span>
+            </div>
+          </div>
+          <div className="stat-card">
+            <Bug className="stat-icon" />
+            <div>
+              <strong>{bugs.length}</strong>
+              <span>条 Bug</span>
+            </div>
+          </div>
+          <div className="stat-card">
+            <Rocket className="stat-icon" />
+            <div>
+              <strong>{runs.length}</strong>
+              <span>次 Run</span>
+            </div>
+          </div>
+        </div>
+        <div className="sidebar-tip">
+          <div className="sidebar-tip-title">
+            <ShieldCheck className="sidebar-tip-icon" />
+            当前建议
+          </div>
+          <p>先校验项目，再创建 Bug，最后在 Run 详情里集中查看阶段、Diff 与日志。</p>
         </div>
       </aside>
       <main className="content">
@@ -767,25 +824,25 @@ export function App(): React.JSX.Element {
           <div className="panel-header">
             <h2>创建项目</h2>
             <div className="panel-tools">
-              <button className="secondary" onClick={() => void handleValidateProjectDraft()}>
+              <Button variant="secondary" onClick={() => void handleValidateProjectDraft()}>
                 先校验
-              </button>
-              <button onClick={() => void handleCreateProject()} disabled={!canCreateProject}>
+              </Button>
+              <Button onClick={() => void handleCreateProject()} disabled={!canCreateProject}>
                 创建项目
-              </button>
+              </Button>
             </div>
           </div>
           <div className="form-grid">
-            <input placeholder="项目名称" value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
-            <input placeholder="项目 Key" value={projectForm.key} onChange={(event) => setProjectForm({ ...projectForm, key: event.target.value })} />
-            <input placeholder="仓库路径" value={projectForm.repoPath} onChange={(event) => setProjectForm({ ...projectForm, repoPath: event.target.value })} />
-            <input placeholder="默认分支" value={projectForm.defaultBranch} onChange={(event) => setProjectForm({ ...projectForm, defaultBranch: event.target.value })} />
-            <input
+            <Input placeholder="项目名称" value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
+            <Input placeholder="项目 Key" value={projectForm.key} onChange={(event) => setProjectForm({ ...projectForm, key: event.target.value })} />
+            <Input placeholder="仓库路径" value={projectForm.repoPath} onChange={(event) => setProjectForm({ ...projectForm, repoPath: event.target.value })} />
+            <Input placeholder="默认分支" value={projectForm.defaultBranch} onChange={(event) => setProjectForm({ ...projectForm, defaultBranch: event.target.value })} />
+            <Input
               placeholder="验证命令，逗号分隔"
               value={projectVerifyCmdsInput}
               onChange={(event) => setProjectVerifyCmdsInput(event.target.value)}
             />
-            <input
+            <Input
               placeholder="允许修改路径，逗号分隔"
               value={projectAllowedPathsInput}
               onChange={(event) => setProjectAllowedPathsInput(event.target.value)}
@@ -821,15 +878,15 @@ export function App(): React.JSX.Element {
                   </option>
                 ))}
               </select>
-              <button className="secondary" onClick={() => void refreshProjects()}>
+              <Button variant="secondary" onClick={() => void refreshProjects()}>
                 刷新
-              </button>
-              <button onClick={() => selectedProjectId && void handleValidateProject(selectedProjectId)} disabled={!selectedProjectId}>
+              </Button>
+              <Button onClick={() => selectedProjectId && void handleValidateProject(selectedProjectId)} disabled={!selectedProjectId}>
                 校验仓库
-              </button>
-              <button className="danger" onClick={() => selectedProjectId && void handleDeleteProject(selectedProjectId)} disabled={!selectedProjectId}>
+              </Button>
+              <Button variant="destructive" onClick={() => selectedProjectId && void handleDeleteProject(selectedProjectId)} disabled={!selectedProjectId}>
                 删除项目
-              </button>
+              </Button>
             </div>
           </div>
           <ul className="list">
@@ -865,30 +922,30 @@ export function App(): React.JSX.Element {
           <div className="panel-header">
             <h2>编辑项目</h2>
             <div className="panel-tools">
-              <button className="secondary" onClick={() => selectedProject && setProjectEditForm(toProjectForm(selectedProject))} disabled={!selectedProject}>
+              <Button variant="secondary" onClick={() => selectedProject && setProjectEditForm(toProjectForm(selectedProject))} disabled={!selectedProject}>
                 重置
-              </button>
-              <button className="secondary" onClick={() => void handleValidateProjectEdit()} disabled={!projectEditForm}>
+              </Button>
+              <Button variant="secondary" onClick={() => void handleValidateProjectEdit()} disabled={!projectEditForm}>
                 先校验
-              </button>
-              <button onClick={() => void handleSaveProject()} disabled={!canSaveProject}>
+              </Button>
+              <Button onClick={() => void handleSaveProject()} disabled={!canSaveProject}>
                 保存配置
-              </button>
+              </Button>
             </div>
           </div>
           {projectEditForm ? (
             <>
               <div className="form-grid">
-                <input placeholder="项目名称" value={projectEditForm.name} onChange={(event) => setProjectEditForm({ ...projectEditForm, name: event.target.value })} />
-                <input placeholder="项目 Key" value={projectEditForm.key} onChange={(event) => setProjectEditForm({ ...projectEditForm, key: event.target.value })} />
-                <input placeholder="仓库路径" value={projectEditForm.repoPath} onChange={(event) => setProjectEditForm({ ...projectEditForm, repoPath: event.target.value })} />
-                <input placeholder="默认分支" value={projectEditForm.defaultBranch} onChange={(event) => setProjectEditForm({ ...projectEditForm, defaultBranch: event.target.value })} />
-                <input
+                <Input placeholder="项目名称" value={projectEditForm.name} onChange={(event) => setProjectEditForm({ ...projectEditForm, name: event.target.value })} />
+                <Input placeholder="项目 Key" value={projectEditForm.key} onChange={(event) => setProjectEditForm({ ...projectEditForm, key: event.target.value })} />
+                <Input placeholder="仓库路径" value={projectEditForm.repoPath} onChange={(event) => setProjectEditForm({ ...projectEditForm, repoPath: event.target.value })} />
+                <Input placeholder="默认分支" value={projectEditForm.defaultBranch} onChange={(event) => setProjectEditForm({ ...projectEditForm, defaultBranch: event.target.value })} />
+                <Input
                   placeholder="验证命令，逗号分隔"
                   value={projectEditVerifyCmdsInput}
                   onChange={(event) => setProjectEditVerifyCmdsInput(event.target.value)}
                 />
-                <input
+                <Input
                   placeholder="允许修改路径，逗号分隔"
                   value={projectEditAllowedPathsInput}
                   onChange={(event) => setProjectEditAllowedPathsInput(event.target.value)}
@@ -939,24 +996,29 @@ export function App(): React.JSX.Element {
                 </option>
               ))}
             </select>
-            <input placeholder="Bug 标题" value={bugForm.title} onChange={(event) => setBugForm({ ...bugForm, title: event.target.value })} />
-            <textarea placeholder="Bug 描述" value={bugForm.description} onChange={(event) => setBugForm({ ...bugForm, description: event.target.value })} />
-            <input
+            <Input placeholder="Bug 标题" value={bugForm.title} onChange={(event) => setBugForm({ ...bugForm, title: event.target.value })} />
+            <Textarea placeholder="Bug 描述" value={bugForm.description} onChange={(event) => setBugForm({ ...bugForm, description: event.target.value })} />
+            <Textarea
+              placeholder="验收标准，可选，用于补充修复完成后的预期行为"
+              value={bugForm.acceptanceCriteria ?? ""}
+              onChange={(event) => setBugForm({ ...bugForm, acceptanceCriteria: event.target.value })}
+            />
+            <Input
               placeholder="覆盖验证命令，逗号分隔"
               value={bugVerifyCmdsOverrideInput}
               onChange={(event) => setBugVerifyCmdsOverrideInput(event.target.value)}
             />
           </div>
           <div className="helper-text">Bug 级验证命令为空时，会自动回退到项目默认验收命令。</div>
-          <button onClick={() => void handleCreateBug()}>创建 Bug</button>
+          <Button onClick={() => void handleCreateBug()}>创建 Bug</Button>
         </section>
 
         <section className="panel">
           <div className="panel-header">
             <h2>Bug 列表</h2>
-            <button className="secondary" onClick={() => void refreshBugs(selectedProjectId || undefined)}>
+            <Button variant="secondary" onClick={() => void refreshBugs(selectedProjectId || undefined)}>
               刷新
-            </button>
+            </Button>
           </div>
           <ul className="list">
             {bugs.map((bug) => (
@@ -992,35 +1054,38 @@ export function App(): React.JSX.Element {
                 </div>
                 <div className="actions">
                   {bug.status === "new" ? (
-                    <button
+                    <Button
+                      size="sm"
                       onClick={(event) => {
                         event.stopPropagation();
                         void handleEnqueueBug(bug.id);
                       }}
                     >
                       入队
-                    </button>
+                    </Button>
                   ) : null}
                   {bug.status === "failed" ? (
-                    <button
-                      className="secondary"
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       onClick={(event) => {
                         event.stopPropagation();
                         void handleRetryBug(bug.id);
                       }}
                     >
                       重试
-                    </button>
+                    </Button>
                   ) : null}
-                  <button
-                    className="danger"
+                  <Button
+                    size="sm"
+                    variant="destructive"
                     onClick={(event) => {
                       event.stopPropagation();
                       void handleDeleteBug(bug.id);
                     }}
                   >
                     删除
-                  </button>
+                  </Button>
                 </div>
               </li>
             ))}
@@ -1032,28 +1097,33 @@ export function App(): React.JSX.Element {
           <div className="panel-header">
             <h2>编辑 Bug</h2>
             <div className="panel-tools">
-              <button className="secondary" onClick={() => selectedBug && setBugEditForm(toBugEditForm(selectedBug))} disabled={!selectedBug}>
+              <Button variant="secondary" onClick={() => selectedBug && setBugEditForm(toBugEditForm(selectedBug))} disabled={!selectedBug}>
                 重置
-              </button>
-              <button onClick={() => void handleUpdateBug()} disabled={!selectedBug}>
+              </Button>
+              <Button onClick={() => void handleUpdateBug()} disabled={!selectedBug}>
                 保存 Bug
-              </button>
-              <button className="danger" onClick={() => selectedBugId && void handleDeleteBug(selectedBugId)} disabled={!selectedBug}>
+              </Button>
+              <Button variant="destructive" onClick={() => selectedBugId && void handleDeleteBug(selectedBugId)} disabled={!selectedBug}>
                 删除 Bug
-              </button>
+              </Button>
             </div>
           </div>
           {selectedBug ? (
             <>
               <div className="form-grid">
-                <input placeholder="Bug 标题" value={bugEditForm.title} onChange={(event) => setBugEditForm({ ...bugEditForm, title: event.target.value })} />
-                <textarea placeholder="Bug 描述" value={bugEditForm.description} onChange={(event) => setBugEditForm({ ...bugEditForm, description: event.target.value })} />
-                <textarea
+                <Input placeholder="Bug 标题" value={bugEditForm.title} onChange={(event) => setBugEditForm({ ...bugEditForm, title: event.target.value })} />
+                <Textarea placeholder="Bug 描述" value={bugEditForm.description} onChange={(event) => setBugEditForm({ ...bugEditForm, description: event.target.value })} />
+                <Textarea
+                  placeholder="验收标准，可选"
+                  value={bugEditForm.acceptanceCriteria}
+                  onChange={(event) => setBugEditForm({ ...bugEditForm, acceptanceCriteria: event.target.value })}
+                />
+                <Textarea
                   placeholder="Bug Prompt 覆盖，可填写额外修复说明或限制条件"
                   value={bugEditForm.promptOverride}
                   onChange={(event) => setBugEditForm({ ...bugEditForm, promptOverride: event.target.value })}
                 />
-                <input
+                <Input
                   placeholder="覆盖验证命令，逗号分隔"
                   value={bugEditVerifyCmdsOverrideInput}
                   onChange={(event) => setBugEditVerifyCmdsOverrideInput(event.target.value)}
@@ -1062,6 +1132,10 @@ export function App(): React.JSX.Element {
               <div className="validation-card">
                 <strong>当前执行命令</strong>
                 <div className="muted">{effectiveVerifyCommands.length > 0 ? effectiveVerifyCommands.join(" | ") : "当前没有可执行的验收命令，请先修正项目或 Bug 配置。"}</div>
+              </div>
+              <div className="validation-card">
+                <strong>验收标准</strong>
+                <div className="muted">{bugEditForm.acceptanceCriteria.trim() || "未填写验收标准。"}</div>
               </div>
               <div className="helper-text">Prompt 覆盖只影响后续入队或重试，不会改写已经开始执行中的 run。</div>
             </>
@@ -1073,9 +1147,9 @@ export function App(): React.JSX.Element {
         <section className="panel">
           <div className="panel-header">
             <h2>Run 记录</h2>
-            <button className="secondary" onClick={() => selectedBugId && void refreshRuns(selectedBugId)} disabled={!selectedBugId}>
+            <Button variant="secondary" onClick={() => selectedBugId && void refreshRuns(selectedBugId)} disabled={!selectedBugId}>
               刷新
-            </button>
+            </Button>
           </div>
           <ul className="list">
             {runs.map((run) => (
@@ -1083,7 +1157,7 @@ export function App(): React.JSX.Element {
                 <div>
                   <strong>{run.id}</strong>
                   <div className="muted">
-                    {run.status} · {run.errorStage ?? "no-error-stage"}
+                    {run.status} · {formatErrorStage(run.errorStage)}
                   </div>
                   <div className="muted">{describeRunStatus(run)}</div>
                   <div className="muted">{run.errorMessage ?? "暂无错误信息"}</div>
@@ -1096,22 +1170,39 @@ export function App(): React.JSX.Element {
         <section className="panel">
           <div className="panel-header">
             <h2>Run 详情</h2>
-            <button className="secondary" onClick={() => selectedRunId && void refreshRunDetail(selectedRunId)} disabled={!selectedRunId}>
+            <Button variant="secondary" onClick={() => selectedRunId && void refreshRunDetail(selectedRunId)} disabled={!selectedRunId}>
               刷新
-            </button>
+            </Button>
           </div>
           {runDetail ? (
             <>
               <div className="detail-grid">
                 <div><strong>状态：</strong>{runDetail.run.status}</div>
                 <div><strong>合并状态：</strong>{formatMergeStatus(runDetail.run)}</div>
+                <div><strong>当前阶段：</strong>{runLiveState.stageLabel}</div>
                 <div><strong>分支：</strong>{runDetail.run.branchName ?? "暂无"}</div>
                 <div><strong>Commit：</strong>{runDetail.run.commitHash ?? "暂无"}</div>
                 <div><strong>Merge Commit：</strong>{runDetail.run.mergeCommitHash ?? "暂无"}</div>
                 <div><strong>Revert Commit：</strong>{runDetail.run.mergeRevertCommitHash ?? "暂无"}</div>
-                <div><strong>错误阶段：</strong>{runDetail.run.errorStage ?? "无"}</div>
+                <div><strong>错误阶段：</strong>{formatErrorStage(runDetail.run.errorStage)}</div>
                 <div><strong>工作区：</strong>{runDetail.run.workspacePath ?? "暂无"}</div>
                 <div><strong>仓库：</strong>{runProject?.repoPath ?? "暂无"}</div>
+              </div>
+              <div className="validation-card">
+                <strong>运行摘要</strong>
+                <div className="muted">{runLiveState.summary}</div>
+                {runLiveState.command ? <div className="muted">当前命令：<code>{runLiveState.command}</code></div> : null}
+                {runDetail.run.errorMessage ? <div className="muted">错误信息：{runDetail.run.errorMessage}</div> : null}
+                {runLiveState.cleanupWarning ? <div className="muted">清理提示：{runLiveState.cleanupWarning}</div> : null}
+                <div className="panel-tools inline-tools">
+                  <Button
+                    variant="secondary"
+                    onClick={() => void handleCleanupWorkspace(runDetail.run.id)}
+                    disabled={!runDetail.run.workspacePath}
+                  >
+                    清理工作区
+                  </Button>
+                </div>
               </div>
               <div className={`validation-card ${runDetail.run.status === "succeeded" ? "success" : runDetail.run.status === "failed" ? "error" : ""}`}>
                 <strong>修复结果</strong>
@@ -1125,19 +1216,19 @@ export function App(): React.JSX.Element {
                       也可以在 Bug 列表里右键这条成功记录，直接合并到 <code>{runProject?.defaultBranch ?? "默认分支"}</code>。
                     </div>
                     <div className="panel-tools inline-tools">
-                      <button
+                      <Button
                         onClick={() => void handleMergeRun(runDetail.run.id)}
                         disabled={runDetail.run.status !== "succeeded" || runDetail.run.mergeStatus !== "unmerged"}
                       >
                         合并到默认分支
-                      </button>
-                      <button
-                        className="secondary"
+                      </Button>
+                      <Button
+                        variant="secondary"
                         onClick={() => void handleRevertMergedRun(runDetail.run.id)}
                         disabled={runDetail.run.mergeStatus !== "merged"}
                       >
                         撤销合并
-                      </button>
+                      </Button>
                     </div>
                     {runProject?.repoPath && runDetail.run.branchName ? (
                       <div className="command-list">
@@ -1218,10 +1309,14 @@ export function App(): React.JSX.Element {
             <h2>运行时间线</h2>
             <div className="panel-tools">
               <span className={`status-pill ${runDetail?.run.status ?? "idle"}`}>
-                {runDetail?.run.status ?? "idle"}
+                {runLiveState.stageLabel}
               </span>
               <span className="muted">
-                {runLogFile || codexLogFile ? "实时读取 run.log / codex.log" : "当前 run 还没有生成可用日志"}
+                {runLiveState.command
+                  ? `正在执行：${runLiveState.command}`
+                  : runLogFile || codexLogFile
+                    ? "实时读取 run.log / codex.log"
+                    : "当前 run 还没有生成可用日志"}
               </span>
             </div>
           </div>
@@ -1230,12 +1325,32 @@ export function App(): React.JSX.Element {
               <div className="chat-shell">
                 {runTimeline.length > 0 ? (
                   runTimeline.map((item, index) => (
-                    <article key={`${item.role}-${index}-${item.title}`} className={`chat-bubble ${item.role}`}>
-                      <div className="chat-meta">
-                        <strong>{item.title}</strong>
-                      </div>
-                      <pre className="chat-text">{item.content}</pre>
-                    </article>
+                    item.kind === "terminal" ? (
+                      <article
+                        key={`${item.role}-${index}-${item.title}`}
+                        className={`chat-bubble terminal-block ${item.role} ${item.stream ?? "meta"} ${item.terminalState ?? "chunk"}`}
+                      >
+                        <div className="terminal-topline">
+                          <div className="terminal-meta">
+                            <strong>{getTerminalBlockTitle(item)}</strong>
+                            {item.command ? <code className="terminal-command">{item.command}</code> : null}
+                          </div>
+                          <span className={`terminal-badge ${item.stream ?? "meta"} ${item.terminalState ?? "chunk"}`}>
+                            {getTerminalBadgeLabel(item)}
+                          </span>
+                        </div>
+                        <pre className={`chat-text terminal-text ${item.stream ?? "meta"} ${item.terminalState ?? "chunk"}`}>
+                          {item.content}
+                        </pre>
+                      </article>
+                    ) : (
+                      <article key={`${item.role}-${index}-${item.title}`} className={`chat-bubble ${item.role}`}>
+                        <div className="chat-meta">
+                          <strong>{item.title}</strong>
+                        </div>
+                        <pre className="chat-text">{item.content}</pre>
+                      </article>
+                    )
                   ))
                 ) : (
                   <div className="chat-empty">
@@ -1268,9 +1383,9 @@ export function App(): React.JSX.Element {
                   </option>
                 ))}
               </select>
-              <button className="secondary" onClick={() => selectedRunId && selectedLogName && void refreshLogContent(selectedRunId, selectedLogName)} disabled={!selectedRunId || !selectedLogName}>
+              <Button variant="secondary" onClick={() => selectedRunId && selectedLogName && void refreshLogContent(selectedRunId, selectedLogName)} disabled={!selectedRunId || !selectedLogName}>
                 刷新
-              </button>
+              </Button>
             </div>
           </div>
           <pre className="log-viewer">{logContent || "暂无日志内容"}</pre>
@@ -1283,22 +1398,24 @@ export function App(): React.JSX.Element {
           onClick={(event) => event.stopPropagation()}
         >
           <div className="context-menu-title">{contextMenuBug?.title ?? "Bug 操作"}</div>
-          <button onClick={() => contextMenuBug && openPromptEditor(contextMenuBug)}>
+          <Button className="context-menu-button" onClick={() => contextMenuBug && openPromptEditor(contextMenuBug)}>
             编辑 Prompt
-          </button>
-          <button
+          </Button>
+          <Button
+            className="context-menu-button"
             onClick={() => contextMenuRun && void handleMergeRun(contextMenuRun.id)}
             disabled={!contextMenuRun || contextMenuRun.status !== "succeeded" || contextMenuRun.mergeStatus !== "unmerged"}
           >
             合并到默认分支
-          </button>
-          <button
-            className="secondary"
+          </Button>
+          <Button
+            className="context-menu-button"
+            variant="secondary"
             onClick={() => contextMenuRun && void handleRevertMergedRun(contextMenuRun.id)}
             disabled={!contextMenuRun || contextMenuRun.mergeStatus !== "merged"}
           >
             撤销合并
-          </button>
+          </Button>
           <div className="context-menu-hint">
             {contextMenuRun ? formatMergeStatus(contextMenuRun) : "当前 Bug 还没有可操作的成功 run。"}
           </div>
@@ -1309,12 +1426,12 @@ export function App(): React.JSX.Element {
           <div className="modal-card" onClick={(event) => event.stopPropagation()}>
             <div className="panel-header">
               <h2>编辑 Prompt</h2>
-              <button className="secondary" onClick={() => setPromptEditor(null)}>
+              <Button variant="secondary" onClick={() => setPromptEditor(null)}>
                 关闭
-              </button>
+              </Button>
             </div>
             <div className="muted">{promptEditorBug?.title ?? "当前 Bug"}</div>
-            <textarea
+            <Textarea
               className="prompt-editor"
               placeholder="填写这条 Bug 的额外修复说明、约束或特别提示。留空则使用系统默认 Prompt。"
               value={promptEditor.value ?? ""}
@@ -1327,14 +1444,14 @@ export function App(): React.JSX.Element {
             />
             <div className="helper-text">这里只影响后续入队或重试生成的 Prompt，不会影响已经开始执行的 run。</div>
             <div className="panel-tools inline-tools">
-              <button
+              <Button
                 onClick={() => promptEditorBug && void savePromptOverrideForBug(promptEditorBug.id, promptEditor.value ?? "")}
                 disabled={!promptEditorBug}
               >
                 保存 Prompt
-              </button>
-              <button
-                className="secondary"
+              </Button>
+              <Button
+                variant="secondary"
                 onClick={() =>
                   setPromptEditor({
                     ...promptEditor,
@@ -1343,7 +1460,7 @@ export function App(): React.JSX.Element {
                 }
               >
                 清空覆盖
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -1369,6 +1486,7 @@ function createEmptyBugForm(): CreateBugInput {
     projectId: "",
     title: "",
     description: "",
+    acceptanceCriteria: "",
     verifyCmdsOverride: [],
     metadata: {}
   };
@@ -1378,6 +1496,7 @@ function createEmptyBugEditForm(): BugEditForm {
   return {
     title: "",
     description: "",
+    acceptanceCriteria: "",
     promptOverride: "",
     verifyCmdsOverride: []
   };
@@ -1398,6 +1517,7 @@ function materializeProjectForm(input: CreateProjectInput, verifyCmdsInput: stri
 function materializeBugCreateForm(input: CreateBugInput, verifyCmdsOverrideInput: string): CreateBugInput {
   return {
     ...input,
+    acceptanceCriteria: (input.acceptanceCriteria ?? "").trim(),
     verifyCmdsOverride: splitCommaInput(verifyCmdsOverrideInput)
   };
 }
@@ -1405,6 +1525,7 @@ function materializeBugCreateForm(input: CreateBugInput, verifyCmdsOverrideInput
 function materializeBugEditForm(input: BugEditForm, verifyCmdsOverrideInput: string): BugEditForm {
   return {
     ...input,
+    acceptanceCriteria: input.acceptanceCriteria.trim(),
     promptOverride: (input.promptOverride ?? "").trim(),
     verifyCmdsOverride: splitCommaInput(verifyCmdsOverrideInput)
   };
@@ -1426,6 +1547,7 @@ function toBugEditForm(bug: BugRecord): BugEditForm {
   return {
     title: bug.title,
     description: bug.description,
+    acceptanceCriteria: bug.acceptanceCriteria,
     promptOverride: bug.promptOverride ?? "",
     verifyCmdsOverride: [...bug.verifyCmdsOverride]
   };
@@ -1481,6 +1603,101 @@ function formatRunDiffMode(mode: RunDiffResult["mode"] | undefined): string {
   return "待加载";
 }
 
+function formatErrorStage(errorStage: string | null | undefined): string {
+  switch (errorStage) {
+    case "project_validation_failed":
+      return "项目校验失败";
+    case "worktree_prepare_failed":
+      return "工作区准备失败";
+    case "codex_failed":
+      return "Codex 执行失败";
+    case "diff_collection_failed":
+      return "Diff 收集失败";
+    case "allowed_paths_failed":
+      return "修改范围校验失败";
+    case "verify_failed":
+      return "验证命令失败";
+    case "commit_failed":
+      return "提交失败";
+    case "cleanup_failed":
+      return "清理失败";
+    case "app_restarted":
+      return "应用重启中断";
+    case "runner_exception":
+      return "运行器异常";
+    case null:
+    case undefined:
+    case "":
+      return "无";
+    default:
+      return errorStage;
+  }
+}
+
+function describeRunFailure(run: RunRecord): string {
+  switch (run.errorStage) {
+    case "project_validation_failed":
+      return "项目仓库路径、默认分支或 Git 状态校验失败，请先修正项目配置。";
+    case "worktree_prepare_failed":
+      return "创建或切换 worktree 失败，通常与仓库状态或分支冲突有关。";
+    case "codex_failed":
+      return "Codex 修复过程失败，请检查 prompt、CLI/SDK 配置或 codex.log。";
+    case "diff_collection_failed":
+      return "修复后无法收集改动内容，请检查工作区状态。";
+    case "allowed_paths_failed":
+      return "本次修改超出了允许修改范围，请收窄 allowedPaths 或调整 prompt。";
+    case "verify_failed":
+      return "验证命令执行失败，请先修正验收命令或查看 verify 日志。";
+    case "commit_failed":
+      return "代码提交失败，可能没有改动、Git 用户配置缺失，或提交时发生冲突。";
+    case "app_restarted":
+      return "应用在执行中被关闭或重启，这条 run 已被安全回收。";
+    case "runner_exception":
+      return "运行器出现未分类异常，请查看 run.log 与 codex.log。";
+    default:
+      return run.errorMessage || "本次执行失败，请查看时间线和日志定位原因。";
+  }
+}
+
+function formatCommandSource(source: string): string {
+  switch (source) {
+    case "codex":
+      return "Codex";
+    case "verify":
+      return "验证命令";
+    default:
+      return source;
+  }
+}
+
+function getTerminalBlockTitle(item: TranscriptItem): string {
+  if (item.terminalState === "start") {
+    return `${formatCommandSource(item.source ?? "command")} 命令开始`;
+  }
+
+  if (item.terminalState === "end") {
+    return `${formatCommandSource(item.source ?? "command")} 命令结束`;
+  }
+
+  return `${formatCommandSource(item.source ?? "command")} 输出`;
+}
+
+function getTerminalBadgeLabel(item: TranscriptItem): string {
+  if (item.terminalState === "start") {
+    return "command";
+  }
+
+  if (item.terminalState === "end") {
+    return "exit";
+  }
+
+  if (item.stream === "stderr") {
+    return "stderr";
+  }
+
+  return "stdout";
+}
+
 function describeRunStatus(run: RunRecord): string {
   if (run.status === "pending") {
     return "排队中，等待同项目任务完成";
@@ -1494,7 +1711,7 @@ function describeRunStatus(run: RunRecord): string {
     return "执行完成";
   }
 
-  return "执行失败，可查看日志后重试";
+  return describeRunFailure(run);
 }
 
 function describeBugExecutionState(bug: BugRecord, run: RunRecord | null): string {
@@ -1521,6 +1738,61 @@ type TranscriptItem = {
   role: "assistant" | "system" | "status" | "error";
   title: string;
   content: string;
+  kind?: "message" | "terminal";
+  terminalState?: "start" | "chunk" | "end";
+  source?: string;
+  stream?: "stdout" | "stderr";
+  command?: string | null;
+};
+
+type RunEvent =
+  | {
+      type: "run_status";
+      status: string;
+      stage?: string;
+      message?: string;
+      commitHash?: string | null;
+    }
+  | {
+      type: "step";
+      stepName: string;
+      status: "running" | "succeeded" | "failed";
+      message?: string;
+    }
+  | {
+      type: "command_start";
+      source: string;
+      command: string;
+      commandIndex?: number;
+      cwd?: string;
+    }
+  | {
+      type: "command_chunk";
+      source: string;
+      stream: "stdout" | "stderr";
+      command?: string | null;
+      message: string;
+    }
+  | {
+      type: "command_end";
+      source: string;
+      command: string;
+      commandIndex?: number;
+      exitCode?: number | null;
+      timedOut?: boolean;
+      durationMs?: number;
+    }
+  | {
+      type: "cleanup_warning";
+      message: string;
+      workspacePath?: string | null;
+    };
+
+type RunLiveState = {
+  stageLabel: string;
+  summary: string;
+  command: string | null;
+  cleanupWarning: string | null;
 };
 
 function parseCodexTranscript(raw: string): TranscriptItem[] {
@@ -1619,10 +1891,25 @@ function buildRunTimeline(runLogRaw: string, codexItems: TranscriptItem[]): Tran
         .map((line) => line.trim())
         .filter(Boolean)
     : [];
+  const hasStructuredEvents = lines.some((line) => line.startsWith("[@event] "));
 
   let codexInserted = false;
 
   for (const line of lines) {
+    const event = parseRunEvent(line);
+    if (event) {
+      if (!codexInserted && event.type === "command_start" && event.source === "codex" && codexItems.length > 0) {
+        timeline.push(...codexItems);
+        codexInserted = true;
+      }
+      timeline.push(parseRunEventToTranscriptItem(event));
+      continue;
+    }
+
+    if (hasStructuredEvents && isLegacyControlLine(line)) {
+      continue;
+    }
+
     timeline.push(parseRunLine(line));
 
     if (!codexInserted && line.includes("[step:start] invoke_codex") && codexItems.length > 0) {
@@ -1635,7 +1922,206 @@ function buildRunTimeline(runLogRaw: string, codexItems: TranscriptItem[]): Tran
     timeline.push(...codexItems);
   }
 
-  return timeline;
+  return compactTranscriptTimeline(timeline);
+}
+
+function compactTranscriptTimeline(items: TranscriptItem[]): TranscriptItem[] {
+  const compacted: TranscriptItem[] = [];
+
+  for (const item of items) {
+    const previous = compacted[compacted.length - 1];
+    if (
+      previous &&
+      previous.kind === "terminal" &&
+      item.kind === "terminal" &&
+      previous.terminalState === "chunk" &&
+      item.terminalState === "chunk" &&
+      previous.source === item.source &&
+      previous.stream === item.stream &&
+      previous.command === item.command
+    ) {
+      previous.content = `${previous.content}\n${item.content}`;
+      continue;
+    }
+
+    compacted.push(item);
+  }
+
+  return compacted;
+}
+
+function isLegacyControlLine(line: string): boolean {
+  return (
+    line.startsWith("[run]") ||
+    line.startsWith("[step:start]") ||
+    line.startsWith("[step:success]") ||
+    line.startsWith("[step:failed]") ||
+    line.startsWith("[failed]") ||
+    line.startsWith("[succeeded]") ||
+    line.startsWith("[cleanup:warning]")
+  );
+}
+
+function buildRunLiveState(run: RunRecord | null, runLogRaw: string): RunLiveState {
+  if (!run) {
+    return {
+      stageLabel: "待开始",
+      summary: "请选择一条 run 查看执行进度。",
+      command: null,
+      cleanupWarning: null
+    };
+  }
+
+  const normalized = stripAnsi(runLogRaw)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .trim();
+  const lines = normalized
+    ? normalized
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+
+  let lastRunningStep: string | null = null;
+  let currentCommand: string | null = null;
+  let cleanupWarning: string | null = null;
+
+  for (const line of lines) {
+    const event = parseRunEvent(line);
+    if (!event) {
+      continue;
+    }
+
+    if (event.type === "step") {
+      if (event.status === "running") {
+        lastRunningStep = event.stepName;
+      } else if (lastRunningStep === event.stepName) {
+        lastRunningStep = null;
+      }
+    }
+
+    if (event.type === "command_start") {
+      currentCommand = event.command;
+    }
+
+    if (event.type === "command_end" && currentCommand === event.command) {
+      currentCommand = null;
+    }
+
+    if (event.type === "cleanup_warning") {
+      cleanupWarning = event.message;
+    }
+  }
+
+  if (run.status === "pending") {
+    return {
+      stageLabel: "排队中",
+      summary: "等待同项目的前一条任务完成后自动开始。",
+      command: null,
+      cleanupWarning
+    };
+  }
+
+  if (run.status === "running") {
+    return {
+      stageLabel: lastRunningStep ? prettifyStepName(lastRunningStep) : "执行中",
+      summary: currentCommand ? "当前任务正在执行命令，输出会持续追加。" : "当前任务正在执行，日志会自动刷新。",
+      command: currentCommand,
+      cleanupWarning
+    };
+  }
+
+  if (run.status === "succeeded") {
+    return {
+      stageLabel: "执行完成",
+      summary: cleanupWarning ? "修复已完成，但 cleanup 存在补偿提示。" : "修复、验证与提交均已完成。",
+      command: null,
+      cleanupWarning
+    };
+  }
+
+  return {
+    stageLabel: formatErrorStage(run.errorStage),
+    summary: describeRunFailure(run),
+    command: currentCommand,
+    cleanupWarning
+  };
+}
+
+function parseRunEvent(line: string): RunEvent | null {
+  if (!line.startsWith("[@event] ")) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(line.slice(9)) as RunEvent;
+  } catch {
+    return null;
+  }
+}
+
+function parseRunEventToTranscriptItem(event: RunEvent): TranscriptItem {
+  if (event.type === "run_status") {
+    return {
+      role: event.status === "failed" ? "error" : "status",
+      title: event.status === "failed" ? "任务失败" : event.status === "succeeded" ? "任务完成" : "任务状态",
+      content: event.message ?? event.status
+    };
+  }
+
+  if (event.type === "step") {
+    return {
+      role: event.status === "failed" ? "error" : "status",
+      title: event.status === "running" ? "步骤开始" : event.status === "succeeded" ? "步骤完成" : "步骤失败",
+      content: event.status === "failed" && event.message
+        ? `${prettifyStepName(event.stepName)}: ${event.message}`
+        : prettifyStepName(event.stepName)
+    };
+  }
+
+  if (event.type === "command_start") {
+    return {
+      role: "system",
+      title: `${formatCommandSource(event.source)} 开始`,
+      content: event.command,
+      kind: "terminal",
+      terminalState: "start",
+      source: event.source,
+      command: event.command
+    };
+  }
+
+  if (event.type === "command_chunk") {
+    return {
+      role: event.stream === "stderr" ? "error" : "assistant",
+      title: `${formatCommandSource(event.source)} ${event.stream === "stderr" ? "stderr" : "stdout"}`,
+      content: event.message,
+      kind: "terminal",
+      terminalState: "chunk",
+      source: event.source,
+      stream: event.stream,
+      command: event.command ?? null
+    };
+  }
+
+  if (event.type === "command_end") {
+    return {
+      role: event.exitCode === 0 ? "status" : "error",
+      title: `${formatCommandSource(event.source)} 结束`,
+      content: `${event.command} · exit=${event.exitCode ?? "n/a"}${event.timedOut ? " · timeout" : ""}`,
+      kind: "terminal",
+      terminalState: "end",
+      source: event.source,
+      command: event.command
+    };
+  }
+
+  return {
+    role: "error",
+    title: "清理告警",
+    content: event.message
+  };
 }
 
 function parseRunLine(line: string): TranscriptItem {
@@ -1687,6 +2173,14 @@ function parseRunLine(line: string): TranscriptItem {
     };
   }
 
+  if (line.startsWith("[cleanup:warning]")) {
+    return {
+      role: "error",
+      title: "清理告警",
+      content: line.replace(/^\[cleanup:warning\]\s*/, "")
+    };
+  }
+
   return {
     role: "system",
     title: "运行事件",
@@ -1695,6 +2189,22 @@ function parseRunLine(line: string): TranscriptItem {
 }
 
 function prettifyStepName(stepName: string): string {
+  const mapped: Record<string, string> = {
+    validate_project: "校验项目",
+    prepare_worktree: "准备工作区",
+    invoke_codex: "调用 Codex",
+    collect_diff: "收集改动",
+    validate_allowed_paths: "校验修改范围",
+    run_verify_cmds: "执行验证命令",
+    commit_changes: "提交修复",
+    cleanup: "清理工作区",
+    cleanup_warning: "清理补偿"
+  };
+
+  if (mapped[stepName]) {
+    return mapped[stepName];
+  }
+
   return stepName
     .split("_")
     .filter(Boolean)

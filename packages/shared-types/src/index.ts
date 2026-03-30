@@ -148,6 +148,13 @@ export type MergeRunResult = {
   targetBranch: string;
 };
 
+export type CleanupRunWorkspaceResult = {
+  runId: string;
+  workspacePath: string | null;
+  cleaned: boolean;
+  message: string;
+};
+
 export type CreateBugCommand = {
   projectId: string;
   title: string;
@@ -192,6 +199,7 @@ export const ipcChannels = {
   bugRetry: "bug:retry",
   runGet: "run:get",
   runGetDiff: "run:getDiff",
+  runCleanupWorkspace: "run:cleanupWorkspace",
   runMerge: "run:merge",
   runRevertMerge: "run:revertMerge",
   runListByBug: "run:listByBug",

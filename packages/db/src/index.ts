@@ -364,6 +364,7 @@ export class BugRepository {
         projectId: input.projectId,
         title: input.title,
         description: input.description,
+        acceptanceCriteria: input.acceptanceCriteria ?? "",
         status: "new",
         verificationStatus: "unverified",
         sourceType: input.sourceType ?? "manual",
@@ -394,6 +395,7 @@ export class BugRepository {
       data: {
         title: input.title,
         description: input.description,
+        acceptanceCriteria: input.acceptanceCriteria,
         verifyCmdsOverrideJson: input.verifyCmdsOverride ? stringifyJson(input.verifyCmdsOverride) : undefined,
         metadataJson: metadata ? stringifyJson(metadata) : undefined
       }
@@ -734,6 +736,19 @@ export class ProjectRuntimeLockRepository {
   async releaseByRun(runId: string): Promise<void> {
     await this.prisma.projectRuntimeLock.deleteMany({
       where: { runId }
+    });
+  }
+
+  async refresh(projectId: string, runId: string, ttlMs = 30 * 60 * 1000): Promise<void> {
+    await this.prisma.projectRuntimeLock.updateMany({
+      where: {
+        projectId,
+        runId
+      },
+      data: {
+        lockedAt: new Date(),
+        expiresAt: new Date(Date.now() + ttlMs)
+      }
     });
   }
 

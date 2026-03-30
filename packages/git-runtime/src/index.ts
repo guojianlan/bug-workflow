@@ -85,6 +85,32 @@ export class GitRuntime {
     });
   }
 
+  async cleanupWorktree(repoPath: string, workspacePath: string): Promise<void> {
+    const removeResult = await this.commandRunner.run({
+      command: "git",
+      args: ["-C", repoPath, "worktree", "remove", "--force", workspacePath],
+      cwd: repoPath
+    });
+
+    if (removeResult.exitCode !== 0 && fs.existsSync(workspacePath)) {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+    }
+
+    const pruneResult = await this.commandRunner.run({
+      command: "git",
+      args: ["-C", repoPath, "worktree", "prune"],
+      cwd: repoPath
+    });
+
+    if (removeResult.exitCode !== 0 && fs.existsSync(workspacePath)) {
+      throw new Error(removeResult.stderr || removeResult.stdout || "Failed to cleanup worktree.");
+    }
+
+    if (pruneResult.exitCode !== 0) {
+      throw new Error(pruneResult.stderr || pruneResult.stdout || "Failed to prune git worktree metadata.");
+    }
+  }
+
   async listChangedFiles(workspacePath: string): Promise<string[]> {
     const result = await this.commandRunner.runOrThrow({
       command: "git",

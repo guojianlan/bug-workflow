@@ -5,6 +5,9 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
+    "codex:tasks": "tsx scripts/codex-task-tools.ts list",
+    "codex:task:export": "tsx scripts/codex-task-tools.ts export",
+    "codex:task:article": "tsx scripts/codex-task-tools.ts article",
     "db:generate": "pnpm --filter @bugfix/db exec prisma generate",
     "db:push": "node packages/db/scripts/prisma-local.mjs db push",
     "service:dev": "pnpm --filter @bugfix/local-service dev",

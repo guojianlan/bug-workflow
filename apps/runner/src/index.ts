@@ -5,11 +5,12 @@ import {
   RunRepository,
   getPrismaClient
 } from "@bugfix/db";
-import { ExecutionService } from "@bugfix/executor";
+import { ExecutionService, ExecutionStageError } from "@bugfix/executor";
 import { GitRuntime } from "@bugfix/git-runtime";
 
 export class SchedulerService {
   private intervalHandle: NodeJS.Timeout | null = null;
+  private isDraining = false;
 
   constructor(
     private readonly runs = new RunRepository(),
@@ -40,24 +41,33 @@ export class SchedulerService {
   }
 
   async drainOnce(): Promise<void> {
+    if (this.isDraining) {
+      return;
+    }
+
+    this.isDraining = true;
     await this.locks.clearExpired();
-    const runs = await this.runs.listPendingRuns();
-    for (const run of runs) {
-      const existingLock = await this.locks.findByProjectId(run.projectId);
-      if (existingLock) {
-        continue;
-      }
+    try {
+      const runs = await this.runs.listPendingRuns();
+      for (const run of runs) {
+        const existingLock = await this.locks.findByProjectId(run.projectId);
+        if (existingLock) {
+          continue;
+        }
 
-      const acquired = await this.locks.acquire(run.projectId, run.id);
-      if (!acquired) {
-        continue;
-      }
+        const acquired = await this.locks.acquire(run.projectId, run.id);
+        if (!acquired) {
+          continue;
+        }
 
-      try {
-        await this.executeRun(run.id);
-      } finally {
-        await this.locks.release(run.projectId);
+        try {
+          await this.executeRun(run.id);
+        } finally {
+          await this.locks.release(run.projectId);
+        }
       }
+    } finally {
+      this.isDraining = false;
     }
   }
 
@@ -65,6 +75,20 @@ export class SchedulerService {
     await this.locks.clearAll();
     const runningRuns = await this.runs.listRunningRuns();
     for (const run of runningRuns) {
+      const project = await this.projects.getById(run.projectId);
+      if (project && run.workspacePath) {
+        try {
+          await this.gitRuntime.cleanupWorktree(project.repoPath, run.workspacePath);
+          this.execution.writeRunLog(run.id, `[recovery] cleaned interrupted workspace ${run.workspacePath}`);
+        } catch (error) {
+          await this.execution.recordCleanupWarning(
+            run.id,
+            error instanceof Error ? `Interrupted run cleanup failed: ${error.message}` : "Interrupted run cleanup failed.",
+            run.workspacePath
+          );
+        }
+      }
+
       await this.execution.markRunFailed(
         run.id,
         run.bugId,
@@ -88,6 +112,9 @@ export class SchedulerService {
     }
 
     await this.execution.markRunRunning(run.id, bug.id);
+    const heartbeat = setInterval(() => {
+      void this.locks.refresh(run.projectId, run.id);
+    }, 60 * 1000);
 
     let workspacePrepared = false;
     let workspacePath: string | null = null;
@@ -95,7 +122,7 @@ export class SchedulerService {
     try {
       const validation = await this.execution.executeStep(run.id, "validate_project", async () => {
         return this.gitRuntime.validateRepository(project.repoPath, project.defaultBranch);
-      });
+      }, "project_validation_failed");
       if (!validation.ok) {
         await this.execution.markRunFailed(run.id, bug.id, "project_validation_failed", "Project repository validation failed.");
         return;
@@ -112,47 +139,52 @@ export class SchedulerService {
           workspacePath: prepared.workspacePath
         });
         workspacePrepared = true;
-      });
+      }, "worktree_prepare_failed");
 
       await this.execution.executeStep(run.id, "invoke_codex", async () => {
         await this.execution.invokeCodex(run.id, prepared.workspacePath, prepared.promptPath);
-      });
+      }, "codex_failed");
 
       const changedFiles = await this.execution.executeStep(run.id, "collect_diff", async () => {
         return this.gitRuntime.listChangedFiles(prepared.workspacePath);
-      });
+      }, "diff_collection_failed");
 
       await this.execution.executeStep(run.id, "validate_allowed_paths", async () => {
         await this.execution.validateAllowedPaths(run.id, changedFiles, project.allowedPaths);
-      });
+      }, "allowed_paths_failed");
 
       const verifyCommands = this.execution.getEffectiveVerifyCommands(project, bug);
       await this.execution.executeStep(run.id, "run_verify_cmds", async () => {
         await this.execution.runVerifyCommands(run.id, prepared.workspacePath, verifyCommands);
-      });
+      }, "verify_failed");
 
       const commitHash = await this.execution.executeStep(run.id, "commit_changes", async () => {
         return this.execution.commitChanges(prepared.workspacePath, `fix(bug): auto-fix ${bug.id} for ${project.key}`);
-      });
+      }, "commit_failed");
 
       await this.execution.markRunSucceeded(run.id, bug.id, commitHash);
     } catch (error) {
       await this.execution.markRunFailed(
         run.id,
         bug.id,
-        "runner_exception",
+        error instanceof ExecutionStageError ? error.stage : "runner_exception",
         error instanceof Error ? error.message : "Unknown runner exception."
       );
     } finally {
       if (workspacePrepared && workspacePath) {
         try {
           await this.execution.executeStep(run.id, "cleanup", async () => {
-            await this.gitRuntime.removeWorktree(project.repoPath, workspacePath!);
-          });
-        } catch {
-          // Cleanup warnings should not overwrite the main run result.
+            await this.gitRuntime.cleanupWorktree(project.repoPath, workspacePath!);
+          }, "cleanup_failed");
+        } catch (error) {
+          await this.execution.recordCleanupWarning(
+            run.id,
+            error instanceof Error ? error.message : "Cleanup failed.",
+            workspacePath
+          );
         }
       }
+      clearInterval(heartbeat);
       await this.locks.releaseByRun(run.id);
     }
   }

@@ -1,4 +1,4 @@
-import type { BugRecord, CreateBugInput, CreateProjectInput, DeleteBugResult, DeleteProjectResult, MergeRunResult, ProjectRecord, RunDetail, RunDiffResult, RunLogFile, RunRecord, UpdateBugInput, UpdateProjectInput, ValidateProjectResult } from "@bugfix/shared-types";
+import type { BugRecord, CleanupRunWorkspaceResult, CreateBugInput, CreateProjectInput, DeleteBugResult, DeleteProjectResult, MergeRunResult, ProjectRecord, RunDetail, RunDiffResult, RunLogFile, RunRecord, UpdateBugInput, UpdateProjectInput, ValidateProjectResult } from "@bugfix/shared-types";
 import { contextBridge, ipcRenderer } from "electron";
 import { ipcChannels } from "@bugfix/shared-types";
 
@@ -24,6 +24,7 @@ const api = {
   runs: {
     get: (id: string): Promise<RunDetail | null> => ipcRenderer.invoke(ipcChannels.runGet, id),
     getDiff: (id: string): Promise<RunDiffResult> => ipcRenderer.invoke(ipcChannels.runGetDiff, id),
+    cleanupWorkspace: (id: string): Promise<CleanupRunWorkspaceResult> => ipcRenderer.invoke(ipcChannels.runCleanupWorkspace, id),
     merge: (id: string): Promise<MergeRunResult> => ipcRenderer.invoke(ipcChannels.runMerge, id),
     revertMerge: (id: string): Promise<MergeRunResult> => ipcRenderer.invoke(ipcChannels.runRevertMerge, id),
     listByBug: (bugId: string): Promise<RunRecord[]> => ipcRenderer.invoke(ipcChannels.runListByBug, bugId),

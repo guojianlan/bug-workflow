@@ -47,6 +47,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(ipcChannels.runGet, (_event, id) => localService.runs.getRunDetail(id));
   ipcMain.handle(ipcChannels.runGetDiff, (_event, id) => localService.runs.getRunDiff(id));
+  ipcMain.handle(ipcChannels.runCleanupWorkspace, (_event, id) => localService.runs.cleanupRunWorkspace(id));
   ipcMain.handle(ipcChannels.runMerge, (_event, id) => localService.runs.mergeRun(id));
   ipcMain.handle(ipcChannels.runRevertMerge, (_event, id) => localService.runs.revertRunMerge(id));
   ipcMain.handle(ipcChannels.runListByBug, (_event, bugId) => localService.runs.listRunsByBug(bugId));
